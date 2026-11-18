@@ -78,6 +78,26 @@ Python (Plotly, Altair or Matplotlib) in the same notebook.
   over 1,000,000 rows are summarized from a random sample, which the panel says; Export still saves
   every row that matches the filter. **Refresh** reads the rows again. **Export…** on a table or view
   in the Databases view saves all of it.
+- **DataFrames view** (below Databases): the DataFrames in each open notebook's Python, the active
+  notebook first: `df` and the `-- name:` results of SQL cells, and the pandas and polars
+  DataFrames, Arrow tables and DuckDB relations that Python cells make, which SQL cells can query by
+  name. Each shows its rows × columns and about how much memory it holds (pandas' size leaves out
+  the strings its columns point to; a relation is a query, so it holds no rows), and lists its
+  columns with the types SQL sees. A SQL result reads **SQL result** until a Python cell runs and
+  makes it a pandas DataFrame. It is listed again after each cell, even while a cell runs. Click a
+  frame to open it in the summary panel: its rows, Column Explorer, Chart, filters and **Export**.
+  With a filter, the filter bar writes the rows into the frame's notebook, kept as
+  `<name>_filtered`: **New SQL cell** (`SELECT * FROM <name> WHERE …`) or **New Python cell**. For a
+  pandas DataFrame (and a SQL result, which is one by then) the Python is pandas code,
+  `sales[(sales["region"] == "n") & (sales["amount"] >= 100)].sort_values(…)`, which keeps the rows
+  the grid shows. Where pandas compares differently (the SQL of the WHERE box, durations and other
+  types), DuckDB filters the frame from Python, `con.sql("""SELECT * FROM sales WHERE …""").df()`, and a
+  comment says why; polars DataFrames and Arrow tables come back as their own kind, and a relation
+  uses its own `.filter()` and `.order()`. A pandas index shows as leading columns: the Python resets
+  it when the filter uses it, and SQL, which can't see it, says to use Python. **Query in New Cell…**
+  on a frame asks for a SQL cell (`SELECT * FROM <name>`) or a Python cell (`<name>`), offering the
+  kind you picked last first, and adds it to the frame's notebook without running it (a SQL cell
+  would rebind `df`); **Delete** removes the frame from the notebook's Python to give its memory back.
 - **Preview Table** from the tree adds and runs `SELECT * … LIMIT 100` in the active notebook.
 - **Show SQL** on a view in the Databases view opens its definition in a read-only SQL editor. DuckDB
   keeps a view's SQL rewritten in its own words (`count_star()`, `~~` for `LIKE`), on one line,
@@ -188,16 +208,19 @@ doesn't work, because the `code` command reads a relative path from the root of 
 
 ## Settings
 
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `duckexplorer.pythonPath` | empty | Interpreter for the kernel |
-| `duckexplorer.pageSize` | 200 | Rows per page in the results grid |
-| `duckexplorer.maxPandasRows` | 1,000,000 | Row cap when a SQL result is turned into a DataFrame (0 = never) |
-| `duckexplorer.maxResultMemory` | 1024 | MB for the results the kernel keeps for grids; one result takes at most half (0 = no limit) |
-| `duckexplorer.sqlFiles` | true | Run buttons, Ctrl+Enter and completions in `.sql` files |
-| `duckexplorer.historySize` | 500 | Queries kept in each workspace's Query History (0 = don't record) |
-| `duckexplorer.livePreview` | false | Run the query at the cursor as you write it and show its first rows |
-| `duckexplorer.languageModel` | empty | The model (id, family or name) that writes SQL from a description |
+**DuckExplorer: Open Settings** (the gear on the Databases view, or **Settings** in the kernel's
+status bar tooltip) opens VS Code's Settings editor on DuckExplorer's settings, in these groups:
+
+| Group | Setting | Default | Meaning |
+| --- | --- | --- | --- |
+| Kernel | `duckexplorer.pythonPath` | empty | Interpreter for the kernel (Settings Sync leaves it on each machine) |
+| Results and Memory | `duckexplorer.maxResultMemory` | 1024 | MB for the results the kernel keeps for grids; one result takes at most half (0 = no limit) |
+| | `duckexplorer.maxPandasRows` | 1,000,000 | Row cap when a SQL result is turned into a DataFrame (0 = never) |
+| | `duckexplorer.pageSize` | 200 | Rows per page in the results grid |
+| SQL Files | `duckexplorer.sqlFiles` | true | Run buttons, Ctrl+Enter and completions in `.sql` files |
+| | `duckexplorer.livePreview` | false | Run the query at the cursor as you write it and show its first rows |
+| Write SQL | `duckexplorer.languageModel` | empty | The model (id, family or name) that writes SQL from a description |
+| Query History | `duckexplorer.historySize` | 500 | Queries kept in each workspace's Query History (0 = don't record) |
 
 ## How it works
 

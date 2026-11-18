@@ -4,20 +4,17 @@ and keywords, and the DataFrames a notebook's SQL cells can scan by name."""
 from __future__ import annotations
 
 import re
-import sys
 from collections import Counter
 from itertools import zip_longest
 from typing import Any
 
 import duckdb
-import pyarrow as pa
 
+from . import frames
 from .requirements import duckdb_major
 
 # Overloads listed per function; date_trunc or strftime have a few, `+` has dozens.
 MAX_SIGNATURES = 8
-MAX_FRAMES = 100
-MAX_FRAME_COLUMNS = 500
 
 _KINDS = ("scalar", "aggregate", "macro", "table", "table_macro")
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -145,36 +142,13 @@ def notebook_frames(namespace: dict, cur: duckdb.DuckDBPyConnection) -> list[dic
     """Python variables that SQL can scan by name (DataFrames, Arrow tables, relations), with columns.
 
     Called on the side thread while a cell may be running: values are only inspected, never scanned.
+    A frame DuckDB can't read is left out: SQL can't scan it either.
     """
-    frames = []
-    for name, value in list(namespace.items()):
-        if name.startswith("_") or len(frames) >= MAX_FRAMES:
-            continue
+    found = []
+    for name, value, kind in frames.named_frames(namespace)[: frames.MAX_FRAMES]:
         try:
-            columns = _frame_columns(value, cur)
+            columns = frames.columns_of(value, kind, cur)
         except Exception:
             continue
-        if columns is not None:
-            frames.append({"name": name, "columns": columns[:MAX_FRAME_COLUMNS]})
-    return sorted(frames, key=lambda frame: frame["name"].lower())
-
-
-def _frame_columns(value: Any, cur: duckdb.DuckDBPyConnection) -> list[dict] | None:
-    if isinstance(value, duckdb.DuckDBPyRelation):
-        return _columns(value.columns, value.types)
-    if isinstance(value, (pa.Table, pa.RecordBatch)):
-        rel = cur.from_arrow(value if isinstance(value, pa.Table) else pa.Table.from_batches([value]))
-        return _columns(rel.columns, rel.types)
-    pd = sys.modules.get("pandas")
-    if pd is not None and isinstance(value, pd.DataFrame):
-        # DuckDB's own reading of the frame (object columns are sampled), as a SQL cell would scan it.
-        rel = cur.from_df(value)
-        return _columns(rel.columns, rel.types)
-    pl = sys.modules.get("polars")
-    if pl is not None and isinstance(value, pl.DataFrame):
-        return [{"name": str(name), "type": str(dtype)} for name, dtype in value.schema.items()]
-    return None
-
-
-def _columns(names: list[str], types: list) -> list[dict]:
-    return [{"name": name, "type": str(type_)} for name, type_ in zip(names, types)]
+        found.append({"name": name, "columns": columns[: frames.MAX_FRAME_COLUMNS]})
+    return found

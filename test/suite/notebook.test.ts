@@ -582,4 +582,97 @@ suite('DuckExplorer notebook', () => {
       await api.kernel.request('detach', { alias });
     }
   });
+
+  test("the DataFrames view lists a notebook's frames, opens one, queries and deletes them", async () => {
+    const api = await vscode.extensions.getExtension(EXTENSION_ID)!.activate();
+    const notebook = await vscode.workspace.openNotebookDocument(
+      'duckexplorer-notebook',
+      new vscode.NotebookData([
+        new vscode.NotebookCellData(vscode.NotebookCellKind.Code, '-- name: totals\nSELECT range AS id, range * 2 AS twice FROM range(20)', 'duckdb-sql'),
+        new vscode.NotebookCellData(vscode.NotebookCellKind.Code, "import pyarrow as pa\nlabels = pa.table({'label': ['a', 'b', 'c']})", 'python'),
+      ]),
+    );
+    await vscode.window.showNotebookDocument(notebook);
+    await vscode.commands.executeCommand('notebook.execute', notebook.uri);
+    const cells = notebook.getCells();
+    await waitFor(() => cells.every((c) => c.executionSummary?.success !== undefined), 60_000, 'the cells to run');
+    cells.forEach((cell) => assert.strictEqual(cell.executionSummary?.success, true, describeFailure(cell)));
+
+    const framesOf = async () => {
+      const roots: any[] = await api.frames.getChildren();
+      const ours = roots.find((node) => node.kind === 'notebook' && node.entry.notebook === notebook.uri.toString());
+      assert.ok(ours, `the notebook is listed among ${roots.map((node) => node.label ?? node.text).join(', ')}`);
+      // The active notebook comes first.
+      assert.strictEqual(roots[0], ours);
+      const frames: any[] = await api.frames.getChildren(ours);
+      return new Map(frames.map((node) => [node.frame.name, node]));
+    };
+    let frames = await framesOf();
+    assert.deepStrictEqual([...frames.keys()], ['df', 'labels', 'totals']);
+    const totals = frames.get('totals');
+    assert.match(String(api.frames.getTreeItem(totals).description), /^pandas · 20 × 2 · ≈\d+ (B|KB)$/);
+    assert.match(String(api.frames.getTreeItem(frames.get('labels')).description), /^Arrow · 3 × 1 · ≈\d+ B$/);
+    const columns: any[] = await api.frames.getChildren(totals);
+    assert.deepStrictEqual(
+      columns.map((node) => [node.column.name, api.frames.getTreeItem(node).description]),
+      [['id', 'BIGINT'], ['twice', 'BIGINT']],
+    );
+    await vscode.commands.executeCommand('duckexplorer.copyName', totals);
+    assert.strictEqual(await vscode.env.clipboard.readText(), 'totals');
+
+    // A click opens the summary panel on the frame.
+    const { command } = api.frames.getTreeItem(totals);
+    assert.strictEqual(command?.command, 'duckexplorer.showFrame');
+    await vscode.commands.executeCommand(command!.command, ...(command!.arguments ?? []));
+    await waitFor(() => api.summary.current?.type === 'summary' && api.summary.current.relation.name === 'totals', 30_000, 'the summary');
+    const { relation, table } = api.summary.current;
+    assert.deepStrictEqual([relation.kind, relation.notebook, relation.qualified], ['pandas', notebook.uri.toString(), 'totals']);
+    assert.strictEqual(table.rowCount, 20);
+
+    // "New Python cell" in the panel: pandas code, in the frame's own notebook, whichever notebook is active.
+    const filter = { conditions: [{ column: 0, op: 'eq', value: '3' }] };
+    const insert = (language?: string) =>
+      (api.summary as any).insertFilteredCell({ type: 'insertFilteredCell', requestId: 0, resultId: table.id, filter, language });
+    await insert('python');
+    const cellWith = (text: string) => () => notebook.getCells().find((cell) => cell.document.getText() === text);
+    const python = cellWith('totals_filtered = totals[totals["id"] == 3]\ntotals_filtered');
+    await waitFor(() => python()?.executionSummary?.success !== undefined, 30_000, 'the Python cell to run');
+    assert.strictEqual(python()!.document.languageId, 'python');
+    assert.strictEqual(python()!.executionSummary?.success, true, describeFailure(python()!));
+    assert.strictEqual(JSON.parse(Buffer.from(python()!.outputs[0].items[0].data).toString('utf8')).rowCount, 1);
+
+    // "New SQL cell": the same rows, kept as totals_filtered too.
+    await insert('sql');
+    const filtered = cellWith('-- name: totals_filtered\nSELECT * FROM totals\nWHERE id = 3');
+    await waitFor(() => filtered()?.executionSummary?.success !== undefined, 30_000, 'the filtered cell to run');
+    assert.strictEqual(filtered()!.document.languageId, 'duckdb-sql');
+    assert.strictEqual(filtered()!.executionSummary?.success, true, describeFailure(filtered()!));
+
+    // Query in New Cell adds a SQL or Python cell without running it: a SQL cell would bind its rows to df.
+    for (const [language, text, languageId] of [
+      ['sql', 'SELECT * FROM labels', 'duckdb-sql'],
+      ['python', 'labels', 'python'],
+    ]) {
+      const before = notebook.cellCount;
+      await vscode.commands.executeCommand('duckexplorer.queryFrame', frames.get('labels'), language);
+      await waitFor(() => notebook.cellCount === before + 1, 10_000, `the ${language} query cell`);
+      const query = notebook.getCells().find((cell) => cell.document.getText() === text);
+      assert.ok(query, `the ${language} query cell`);
+      assert.strictEqual(query.document.languageId, languageId);
+      assert.strictEqual(query.executionSummary?.success, undefined);
+    }
+
+    await vscode.commands.executeCommand('duckexplorer.deleteFrame', frames.get('labels'), true);
+    frames = await framesOf();
+    assert.deepStrictEqual([...frames.keys()], ['df', 'totals', 'totals_filtered']);
+    // df is the filtered cell's result now, still Arrow until a Python cell runs.
+    assert.match(String(api.frames.getTreeItem(frames.get('df')).description), /^SQL result · 1 × 2 · /);
+  });
+
+  test('Open Settings shows DuckExplorer settings', async () => {
+    await vscode.commands.executeCommand('duckexplorer.openSettings');
+    const settingsTab = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs).find((tab) => tab.label === 'Settings');
+    await waitFor(() => settingsTab() !== undefined, 10_000, 'the Settings editor');
+    await vscode.window.tabGroups.close(settingsTab()!);
+  });
 });

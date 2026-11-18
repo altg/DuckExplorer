@@ -72,6 +72,8 @@ export interface FilterBarHandlers {
   editAsSql(): void;
   /** "New cell": rerun the cell's query filtered, in a new cell. Absent for results of Python cells. */
   newCell?(): void;
+  /** "New Python cell": the same view as Python (a DataFrame's summary). */
+  newPythonCell?(): void;
 }
 
 /** The filter bar's link that reruns the query filtered, and its tooltip. */
@@ -95,6 +97,7 @@ export class FilterBar {
   private readonly input = el('textarea', 'dx-where-input');
   private readonly editAsSql = el('button', 'dx-link', 'Edit as SQL');
   private readonly newCell = el('button', 'dx-link');
+  private readonly newPythonCell = el('button', 'dx-link');
   private readonly clear = el('button', 'dx-link', 'Clear all');
   private readonly message = el('div', 'dx-filter-error');
   private filter: FilterSpec | undefined;
@@ -104,6 +107,7 @@ export class FilterBar {
     private readonly columns: ColumnInfo[],
     private readonly handlers: FilterBarHandlers,
     queryLink: QueryLink = NEW_CELL,
+    pythonLink?: QueryLink,
   ) {
     this.input.rows = 1;
     this.input.spellcheck = false;
@@ -120,10 +124,13 @@ export class FilterBar {
     this.newCell.textContent = queryLink.label;
     this.newCell.title = queryLink.title;
     this.newCell.addEventListener('click', () => this.handlers.newCell?.());
+    this.newPythonCell.textContent = pythonLink?.label ?? '';
+    this.newPythonCell.title = pythonLink?.title ?? '';
+    this.newPythonCell.addEventListener('click', () => this.handlers.newPythonCell?.());
     this.clear.title = 'Remove every filter';
     this.clear.addEventListener('click', () => this.handlers.change(undefined));
     this.message.setAttribute('role', 'alert');
-    this.element.append(this.chips, this.where, this.editAsSql, this.newCell, this.clear, this.message);
+    this.element.append(this.chips, this.where, this.editAsSql, this.newCell, this.newPythonCell, this.clear, this.message);
     this.render();
   }
 
@@ -215,6 +222,7 @@ export class FilterBar {
     this.chips.hidden = conditions.length === 0;
     this.editAsSql.hidden = conditions.length === 0;
     this.newCell.hidden = !this.filter || !this.handlers.newCell;
+    this.newPythonCell.hidden = !this.filter || !this.handlers.newPythonCell;
     this.clear.hidden = !this.filter;
     this.syncInput();
   }

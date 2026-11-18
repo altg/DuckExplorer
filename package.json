@@ -37,6 +37,7 @@
   "activationEvents": [
     "onNotebook:duckexplorer-notebook",
     "onView:duckexplorer.schema",
+    "onView:duckexplorer.frames",
     "onView:duckexplorer.history",
     "onLanguage:sql",
     "onLanguage:duckdb-sql"
@@ -105,6 +106,10 @@
           "name": "Databases"
         },
         {
+          "id": "duckexplorer.frames",
+          "name": "DataFrames"
+        },
+        {
           "id": "duckexplorer.history",
           "name": "Query History"
         }
@@ -121,6 +126,10 @@
       {
         "view": "duckexplorer.schema",
         "contents": "Attach a DuckDB database file to browse its schemas, tables and columns.\n[Add Database](command:duckexplorer.addDatabase)\n[New Notebook](command:duckexplorer.newNotebook)\nTo query a CSV, Parquet, JSON or Excel file, right-click it in the Explorer and choose Open in DuckExplorer: it is listed here as a view in the files database."
+      },
+      {
+        "view": "duckexplorer.frames",
+        "contents": "The DataFrames in your DuckDB notebooks' Python are listed here: `df` and the `-- name:` results of SQL cells, and the pandas and polars DataFrames, Arrow tables and DuckDB relations that Python cells make. SQL cells can query each one by name.\n[New Notebook](command:duckexplorer.newNotebook)"
       },
       {
         "view": "duckexplorer.history",
@@ -229,6 +238,30 @@
         "category": "DuckExplorer"
       },
       {
+        "command": "duckexplorer.showFrame",
+        "title": "Show Summary",
+        "category": "DuckExplorer",
+        "icon": "$(graph)"
+      },
+      {
+        "command": "duckexplorer.queryFrame",
+        "title": "Query in New Cell…",
+        "category": "DuckExplorer",
+        "icon": "$(notebook)"
+      },
+      {
+        "command": "duckexplorer.deleteFrame",
+        "title": "Delete",
+        "category": "DuckExplorer",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "duckexplorer.refreshFrames",
+        "title": "Refresh DataFrames",
+        "category": "DuckExplorer",
+        "icon": "$(refresh)"
+      },
+      {
         "command": "duckexplorer.showQuery",
         "title": "Show Query",
         "category": "DuckExplorer"
@@ -297,6 +330,12 @@
         "title": "Free Result Memory",
         "category": "DuckExplorer",
         "icon": "$(trash)"
+      },
+      {
+        "command": "duckexplorer.openSettings",
+        "title": "Open Settings",
+        "category": "DuckExplorer",
+        "icon": "$(gear)"
       }
     ],
     "menus": {
@@ -317,6 +356,11 @@
           "group": "navigation@3"
         },
         {
+          "command": "duckexplorer.openSettings",
+          "when": "view == duckexplorer.schema",
+          "group": "navigation@4"
+        },
+        {
           "command": "duckexplorer.restartKernel",
           "when": "view == duckexplorer.schema",
           "group": "overflow"
@@ -325,6 +369,11 @@
           "command": "duckexplorer.showLog",
           "when": "view == duckexplorer.schema",
           "group": "overflow"
+        },
+        {
+          "command": "duckexplorer.refreshFrames",
+          "when": "view == duckexplorer.frames",
+          "group": "navigation@1"
         },
         {
           "command": "duckexplorer.searchHistory",
@@ -389,6 +438,36 @@
           "group": "2_manage@1"
         },
         {
+          "command": "duckexplorer.queryFrame",
+          "when": "view == duckexplorer.frames && viewItem == frame",
+          "group": "inline@1"
+        },
+        {
+          "command": "duckexplorer.deleteFrame",
+          "when": "view == duckexplorer.frames && viewItem == frame",
+          "group": "inline@2"
+        },
+        {
+          "command": "duckexplorer.showFrame",
+          "when": "view == duckexplorer.frames && viewItem == frame",
+          "group": "1_main@1"
+        },
+        {
+          "command": "duckexplorer.queryFrame",
+          "when": "view == duckexplorer.frames && viewItem == frame",
+          "group": "1_main@2"
+        },
+        {
+          "command": "duckexplorer.copyName",
+          "when": "view == duckexplorer.frames && viewItem =~ /^(frame|column)$/",
+          "group": "1_main@3"
+        },
+        {
+          "command": "duckexplorer.deleteFrame",
+          "when": "view == duckexplorer.frames && viewItem == frame",
+          "group": "2_manage@1"
+        },
+        {
           "command": "duckexplorer.rerunQuery",
           "when": "view == duckexplorer.history && viewItem == query",
           "group": "inline@1"
@@ -448,6 +527,18 @@
         },
         {
           "command": "duckexplorer.copyName",
+          "when": "false"
+        },
+        {
+          "command": "duckexplorer.showFrame",
+          "when": "false"
+        },
+        {
+          "command": "duckexplorer.queryFrame",
+          "when": "false"
+        },
+        {
+          "command": "duckexplorer.deleteFrame",
           "when": "false"
         },
         {
@@ -604,57 +695,93 @@
         "when": "focusedView == duckexplorer.history && !inputFocus"
       }
     ],
-    "configuration": {
-      "title": "DuckExplorer",
-      "properties": {
-        "duckexplorer.pythonPath": {
-          "type": "string",
-          "default": "",
-          "description": "Python interpreter for the DuckExplorer kernel. Leave empty to use the interpreter selected in the Python extension, then `python` on PATH."
-        },
-        "duckexplorer.pageSize": {
-          "type": "number",
-          "default": 200,
-          "minimum": 10,
-          "maximum": 5000,
-          "description": "Rows fetched per page in the results grid."
-        },
-        "duckexplorer.maxPandasRows": {
-          "type": "number",
-          "default": 1000000,
-          "minimum": 0,
-          "description": "Maximum rows copied into the pandas DataFrame (`df` and named results) after each SQL cell. 0 disables the DataFrame copy."
-        },
-        "duckexplorer.maxResultMemory": {
-          "type": "number",
-          "default": 1024,
-          "minimum": 0,
-          "description": "Memory, in MB, for the query results the kernel keeps for the grids. One result takes at most half of it and is cut off beyond that, which the grid says; older results are dropped first. 0 removes the limit."
-        },
-        "duckexplorer.sqlFiles": {
-          "type": "boolean",
-          "default": true,
-          "description": "Run .sql files with DuckDB: a Run button above each statement and in the editor title, Ctrl+Enter (the statement at the cursor or the selection) and Ctrl+Shift+Enter (the file), and completions while the kernel runs."
-        },
-        "duckexplorer.livePreview": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Live preview, like DuckDB's Instant SQL: the query at the cursor in a SQL cell or `.sql` file runs as you write it, and the DuckDB Results view (in the panel) shows its first 100 rows. With the cursor in one of its CTEs, it shows that CTE's rows. Only queries run: nothing that changes the database, and a preview that takes more than 5 seconds is stopped."
-        },
-        "duckexplorer.languageModel": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "The language model that **Write SQL from a Description** asks, by its id, family or name, from the models VS Code offers (GitHub Copilot's, or another extension's). Empty: the only one, or the one you pick the first time. The request, the names and types of your tables, views, columns and DataFrames (with their comments) and the SQL around the cursor go to the model's provider; no rows do."
-        },
-        "duckexplorer.historySize": {
-          "type": "number",
-          "default": 500,
-          "minimum": 0,
-          "maximum": 10000,
-          "description": "How many queries the Query History keeps for this workspace. 0 stops recording. Queries that create secrets or set credentials are never kept."
+    "configuration": [
+      {
+        "title": "Kernel",
+        "order": 1,
+        "properties": {
+          "duckexplorer.pythonPath": {
+            "type": "string",
+            "default": "",
+            "scope": "machine-overridable",
+            "markdownDescription": "Python interpreter for the DuckExplorer kernel. Leave empty to use the interpreter selected in the Python extension, then `python` on PATH. The kernel needs `duckdb` and `pyarrow`; `pandas`, `matplotlib`, `plotly` and `altair` are optional. A new interpreter is used once the kernel restarts.",
+            "order": 1
+          }
+        }
+      },
+      {
+        "title": "Results and Memory",
+        "order": 2,
+        "properties": {
+          "duckexplorer.maxResultMemory": {
+            "type": "number",
+            "default": 1024,
+            "minimum": 0,
+            "markdownDescription": "Memory, in MB, for the query results the kernel keeps for the grids. One result takes at most half of it and is cut off beyond that, which the grid says; older results are dropped first. 0 removes the limit. **Free Result Memory** (in the kernel's status bar item) drops them all at once.",
+            "order": 1
+          },
+          "duckexplorer.maxPandasRows": {
+            "type": "number",
+            "default": 1000000,
+            "minimum": 0,
+            "markdownDescription": "Maximum rows copied into the pandas DataFrame (`df` and `-- name:` results) of a SQL cell, when the next Python cell runs. 0 disables the DataFrame copy. A result cut off at `#duckexplorer.maxResultMemory#` has fewer rows to copy.",
+            "order": 2
+          },
+          "duckexplorer.pageSize": {
+            "type": "number",
+            "default": 200,
+            "minimum": 10,
+            "maximum": 5000,
+            "description": "Rows fetched per page in the results grid.",
+            "order": 3
+          }
+        }
+      },
+      {
+        "title": "SQL Files",
+        "order": 3,
+        "properties": {
+          "duckexplorer.sqlFiles": {
+            "type": "boolean",
+            "default": true,
+            "description": "Run .sql files with DuckDB: a Run button above each statement and in the editor title, Ctrl+Enter (the statement at the cursor or the selection) and Ctrl+Shift+Enter (the file), and completions while the kernel runs.",
+            "order": 1
+          },
+          "duckexplorer.livePreview": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Live preview, like DuckDB's Instant SQL: the query at the cursor in a SQL cell or `.sql` file runs as you write it, and the DuckDB Results view (in the panel) shows its first 100 rows. With the cursor in one of its CTEs, it shows that CTE's rows. Only queries run: nothing that changes the database, and a preview that takes more than 5 seconds is stopped.",
+            "order": 2
+          }
+        }
+      },
+      {
+        "title": "Write SQL",
+        "order": 4,
+        "properties": {
+          "duckexplorer.languageModel": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "The language model that **Write SQL from a Description** asks, by its id, family or name, from the models VS Code offers (GitHub Copilot's, or another extension's). Empty: the only one, or the one you pick the first time. The request, the names and types of your tables, views, columns and DataFrames (with their comments) and the SQL around the cursor go to the model's provider; no rows do.",
+            "order": 1
+          }
+        }
+      },
+      {
+        "title": "Query History",
+        "order": 5,
+        "properties": {
+          "duckexplorer.historySize": {
+            "type": "number",
+            "default": 500,
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "How many queries the Query History keeps for this workspace. 0 stops recording. Queries that create secrets or set credentials are never kept.",
+            "order": 1
+          }
         }
       }
-    }
+    ]
   },
   "scripts": {
     "compile": "npm run typecheck && node esbuild.mjs",

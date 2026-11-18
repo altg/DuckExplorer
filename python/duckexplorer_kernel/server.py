@@ -22,6 +22,7 @@ from typing import Any, Callable
 
 from .export import ExportFailed
 from .filters import InvalidFilter
+from .frames import NotAFrame
 from .kernel import PREVIEW_ROWS, Kernel
 from .results import ResultExpired
 
@@ -90,6 +91,8 @@ _SIDE_METHODS = {
     "schema",
     "viewSql",
     "sqlCatalog",
+    "listFrames",
+    "frameCell",
     "fetchPage",
     "profileResult",
     "filterSql",
@@ -152,6 +155,12 @@ class Server:
             "exportResult": lambda p: k.export_result(p["resultId"], p["path"], p["format"], p.get("filter"), p.get("sort")),
             "exportRelation": lambda p: k.export_relation(p["database"], p["schema"], p["name"], p["path"], p["format"]),
             "forgetNotebook": lambda p: k.forget_notebook(p["notebook"]),
+            "listFrames": lambda p: k.list_frames(p.get("notebook")),
+            "frameResult": lambda p: k.frame_result(p["notebook"], p["name"]),
+            "dropFrame": lambda p: k.drop_frame(p["notebook"], p["name"]),
+            "frameCell": lambda p: k.frame_cell(
+                p["notebook"], p["name"], p["resultId"], p.get("language", "sql"), p.get("filter"), p.get("sort")
+            ),
             "memoryInfo": lambda p: k.memory_info(),
             "clearResults": lambda p: k.clear_results(),
         }
@@ -221,7 +230,7 @@ class Server:
             self._reply(msg_id, handler(message.get("params") or {}))
         except ResultExpired:
             self._reply(msg_id, error={"code": "expired", "message": "Result is no longer available; re-run the cell."})
-        except (InvalidFilter, ExportFailed) as exc:
+        except (InvalidFilter, ExportFailed, NotAFrame) as exc:
             # The user's own doing (the grid's WHERE text, a file that can't be written): no traceback for the log.
             self._reply(msg_id, error={"code": "invalid", "message": str(exc)})
         except BaseException as exc:  # never let one request take the kernel down

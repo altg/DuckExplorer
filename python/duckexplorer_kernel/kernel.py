@@ -5,6 +5,7 @@ from __future__ import annotations
 import builtins
 import contextlib
 import ctypes
+import gc
 import importlib.util
 import os
 import platform
@@ -18,9 +19,9 @@ from typing import Any, Callable, Iterator
 import duckdb
 import pyarrow as pa
 
-from . import catalog, export, fetch, pyexec, script
+from . import catalog, export, fetch, filters, frame_code, frames, pyexec, script
 from .filters import InvalidFilter
-from .results import ResultStore, StoredResult
+from .results import ResultStore, StoredResult, sort_key_of
 from .session import Session, quote_ident
 
 # Larger tables and views are summarized from a random sample of this many rows (fewer when wide
@@ -446,6 +447,101 @@ class Kernel:
             if functions_version is None or functions_version != catalog.functions_version(side):
                 result["functions"] = catalog.function_catalog(side)
         return result
+
+    # -- DataFrames view ------------------------------------------------------------
+
+    def list_frames(self, notebook: str | None = None) -> dict:
+        """The DataFrames in each notebook's Python (or in one notebook's), for the DataFrames view: name,
+        kind, rows, columns and about how much memory each holds. `pending` marks a SQL cell's result that
+        becomes a pandas DataFrame when a Python cell next runs. Runs on the side cursor, beside a running cell.
+        """
+        uris = [notebook] if notebook is not None else list(self.notebooks)
+        listed = []
+        with self.session.side_lock:
+            for uri in uris:
+                state = self.notebooks.get(uri)
+                if state is None:
+                    continue
+                found = frames.named_frames(state.namespace)
+                described = []
+                for name, value, kind in found[: frames.MAX_FRAMES]:
+                    try:
+                        info = frames.describe(name, value, kind, self.session.side)
+                    except Exception:
+                        continue  # changed or gone while it was read
+                    bound = state.pending.get(name)
+                    if bound is not None and bound.table is value:
+                        info["pending"] = True
+                    described.append(info)
+                listed.append({"notebook": uri, "frames": described, "more": max(0, len(found) - frames.MAX_FRAMES)})
+        return {"notebooks": listed}
+
+    def frame_result(self, notebook: str, name: str) -> dict:
+        """A notebook's DataFrame as a stored result, for the summary panel: its rows, Column Explorer, filters,
+        charts and export. Rows past the memory limit for a result are cut off, which the grid says. Runs on the
+        main thread: a relation runs on the connection that made it, and a running cell may be changing the frame.
+        """
+        value = self._frame(notebook, name)
+        started = time.perf_counter()
+        types = [str(t) for t in value.types] if isinstance(value, duckdb.DuckDBPyRelation) else None
+        fetched = _as_arrow(value, self.max_result_bytes, self.results.make_room)
+        if fetched is None:  # a polars version without the Arrow stream interface
+            fetched = fetch.cap_table(value.to_arrow(), self.max_result_bytes)
+        stored = self.results.add(fetched.table, types, truncated=fetched.truncated)
+        return self.results.describe(stored, self.page_size, elapsedMs=round(_ms_since(started), 1))
+
+    def frame_cell(
+        self,
+        notebook: str,
+        name: str,
+        result_id: str,
+        language: str,
+        filter_spec: dict | None = None,
+        sort: dict | None = None,
+    ) -> dict:
+        """The summary panel's view of a DataFrame (its result, filtered and sorted) as a cell for the frame's
+        notebook: "python" (pandas code where pandas can say it, else DuckDB from Python) or "sql". The cell
+        keeps the view as `<name>_filtered`. Runs on the side cursor, beside a running cell: the frame is
+        only inspected."""
+        value = self._frame(notebook, name)
+        kind = frames.kind_of(value)
+        stored = self.results.get(result_id)
+        spec = filters.normalize(filter_spec)
+        key = sort_key_of(sort, stored)
+        # A pandas frame's index shows as columns, which SQL can't see.
+        indexed = value if kind == "pandas" else None
+        proto = indexed
+        bound = self.notebooks[notebook].pending.get(name)
+        if bound is not None and bound.table is value and self.max_pandas_rows > 0 and importlib.util.find_spec("pandas"):
+            # A SQL cell's result is a pandas DataFrame by the time a Python cell runs: these are its columns.
+            kind, proto = "pandas", self._to_pandas(value.slice(0, 0))
+        with self.session.side_lock:
+            side = self.session.side
+            if language == "python":
+                code = frame_code.python_cell(name, kind, proto, stored.columns, spec, key, side)
+            else:
+                code = frame_code.sql_cell(name, indexed, stored.columns, spec, key, side)
+        return {"code": code, "language": "python" if language == "python" else "sql"}
+
+    def drop_frame(self, notebook: str, name: str) -> dict:
+        """Deletes a DataFrame from a notebook's Python (Delete in the DataFrames view), to give its memory
+        back once nothing else refers to it. A name rebound to something other than a frame is left alone."""
+        self._frame(notebook, name)
+        state = self.notebooks[notebook]
+        del state.namespace[name]
+        state.pending.pop(name, None)
+        gc.collect()
+        return {}
+
+    def _frame(self, notebook: str, name: str) -> Any:
+        state = self.notebooks.get(notebook)
+        value = state.namespace.get(name) if state is not None else None
+        if frames.kind_of(value) is None:
+            raise frames.NotAFrame(
+                f"{name} is no longer a DataFrame in the notebook's Python: it was deleted or rebound, or the kernel "
+                "restarted. Run the cell that makes it again."
+            )
+        return value
 
     def chart_spec(self, result_id: str, chart: dict | None = None, filter_spec: dict | None = None) -> dict:
         return self.results.chart(result_id, chart, filter_spec)

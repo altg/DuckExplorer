@@ -230,7 +230,7 @@ export class SchemaTreeProvider implements vscode.TreeDataProvider<TreeNode> {
   }
 }
 
-function columnIcon(type: string): string {
+export function columnIcon(type: string): string {
   const t = type.toUpperCase();
   if (/\[\]$|^LIST|^ARRAY/.test(t)) return 'symbol-array';
   if (/^(STRUCT|MAP|UNION)/.test(t)) return 'symbol-structure';

@@ -150,7 +150,7 @@ class ResultStore:
             return [], stored.row_count
         spec = filters.normalize(filter_spec)
         with self._session.side_lock:
-            rows = self._view(stored, _sort_key(sort, stored), spec)
+            rows = self._view(stored, sort_key_of(sort, stored), spec)
             count = stored.row_count if rows is None else len(rows)
             if offset >= count or limit == 0:
                 return [], count
@@ -214,7 +214,7 @@ class ResultStore:
         spec = filters.normalize(filter_spec)
         with self._session.side_lock:
             where = filters.to_sql(spec, stored.columns, self._session.side)
-            sort_key = _sort_key(sort, stored)
+            sort_key = sort_key_of(sort, stored)
             order_by = "" if sort_key is None else filters.order_sql(sort_key, stored.columns, self._session.side)
         return filters.filtered_query(code, where, order_by)
 
@@ -235,7 +235,7 @@ class ResultStore:
             raise export.ExportFailed("The result has no columns to export.")
         with self._session.side_lock:
             side = self._session.side
-            sort_key = _sort_key(sort, stored)
+            sort_key = sort_key_of(sort, stored)
             if stored.sample_of is not None:
                 export.check_format(file_format)
                 query = f"SELECT * FROM {stored.sample_of}"
@@ -332,7 +332,7 @@ def _megabytes(size: int) -> float | int:
     return int(mb) if mb == int(mb) else round(mb, 1)
 
 
-def _sort_key(sort: dict | None, stored: StoredResult) -> SortKey | None:
+def sort_key_of(sort: dict | None, stored: StoredResult) -> SortKey | None:
     if sort is None:
         return None
     column = int(sort["column"])
