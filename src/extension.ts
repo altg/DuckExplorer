@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { DatabasesDropController } from './explorer/dropFiles';
+import { FrameNode, frameRelation, FramesView, queryInNewCell } from './explorer/framesView';
 import {
   AttachedDatabases,
   FILES_DATABASE,
@@ -33,10 +34,11 @@ import { SqlResultsView } from './sql/resultsView';
 import { SqlFileRunner } from './sql/runner';
 import { cellTarget, SqlWriter, WriteSqlLenses } from './sql/sqlWriter';
 
-/** Returned from activate() so integration tests can reach the kernel, tree, controller, summary, catalog, runner, history and drops. */
+/** Returned from activate() so integration tests can reach the kernel, views, controller, summary, catalog, runner, history and drops. */
 export interface DuckExplorerApi {
   kernel: KernelClient;
   tree: SchemaTreeProvider;
+  frames: FramesView;
   controller: DuckbookController;
   summary: TableSummaryPanel;
   catalog: SqlCatalog;
@@ -59,9 +61,11 @@ export function activate(context: vscode.ExtensionContext): DuckExplorerApi {
   const opened = new OpenedFiles(context.workspaceState);
   const tree = new SchemaTreeProvider(kernel, attached, opened);
   const catalog = new SqlCatalog(kernel, log);
+  const frames = new FramesView(kernel);
   // After anything that may add or drop tables, functions or DataFrames.
   const refreshNames = (soon = false) => {
     catalog.invalidate();
+    frames.refresh(soon);
     if (soon) {
       tree.scheduleRefresh();
     } else {
@@ -96,6 +100,7 @@ export function activate(context: vscode.ExtensionContext): DuckExplorerApi {
   context.subscriptions.push(
     log,
     kernel,
+    frames,
     controller,
     summary,
     viewSql,
@@ -230,21 +235,61 @@ export function activate(context: vscode.ExtensionContext): DuckExplorerApi {
         return exportRows(kernel, source, choice);
       }
     }),
-    vscode.commands.registerCommand('duckexplorer.copyName', (node?: TreeNode) => {
+    vscode.commands.registerCommand('duckexplorer.copyName', (node?: TreeNode | FrameNode) => {
       const name =
         node?.kind === 'relation'
           ? qualifiedName(node)
-          : node?.kind === 'column'
+          : node?.kind === 'column' || node?.kind === 'frameColumn'
             ? quoteIdentifier(node.column.name)
-            : node?.kind === 'schema'
-              ? `${quoteIdentifier(node.db.name)}.${quoteIdentifier(node.schema.name)}`
-              : node?.kind === 'database'
-                ? quoteIdentifier(node.db.name)
-                : undefined;
+            : node?.kind === 'frame'
+              ? quoteIdentifier(node.frame.name)
+              : node?.kind === 'schema'
+                ? `${quoteIdentifier(node.db.name)}.${quoteIdentifier(node.schema.name)}`
+                : node?.kind === 'database'
+                  ? quoteIdentifier(node.db.name)
+                  : undefined;
       if (name) {
         return vscode.env.clipboard.writeText(name);
       }
     }),
+    vscode.commands.registerCommand('duckexplorer.showFrame', (node?: FrameNode) => {
+      if (node?.kind === 'frame') {
+        return summary.show(frameRelation(node));
+      }
+    }),
+    // A SQL or Python cell to edit. Tests pass the language instead of picking it.
+    vscode.commands.registerCommand('duckexplorer.queryFrame', (node?: FrameNode, language?: unknown) => {
+      if (node?.kind === 'frame') {
+        return queryInNewCell(node, context.workspaceState, language);
+      }
+    }),
+    // Tests pass `confirmed` instead of answering the dialog.
+    vscode.commands.registerCommand('duckexplorer.deleteFrame', async (node?: FrameNode, confirmed?: unknown) => {
+      if (node?.kind !== 'frame') {
+        return;
+      }
+      const { name } = node.frame;
+      if (confirmed !== true) {
+        const choice = await vscode.window.showWarningMessage(
+          `Delete ${name} from the Python of ${node.notebookLabel}?`,
+          {
+            modal: true,
+            detail: 'Its memory is given back once nothing else refers to it. Run the cell that made it to have it again.',
+          },
+          'Delete',
+        );
+        if (choice !== 'Delete') {
+          return;
+        }
+      }
+      try {
+        await kernel.request('dropFrame', { notebook: node.notebook, name });
+      } catch (err) {
+        void vscode.window.showWarningMessage(`DuckExplorer: ${(err as Error).message}`);
+      }
+      refreshNames();
+    }),
+    vscode.commands.registerCommand('duckexplorer.refreshFrames', () => frames.refresh()),
     vscode.commands.registerCommand('duckexplorer.toggleLivePreview', () => livePreview.toggle()),
     // From a lens: the request, its document and where it ends. Tests pass the request instead of typing it.
     vscode.commands.registerCommand('duckexplorer.writeSql', (request?: unknown, uri?: unknown, offset?: unknown) => {
@@ -265,6 +310,13 @@ export function activate(context: vscode.ExtensionContext): DuckExplorerApi {
       }
     }),
     vscode.commands.registerCommand('duckexplorer.showLog', () => log.show()),
+    // DuckExplorer's settings in the Settings editor; with a setting's id, that setting.
+    vscode.commands.registerCommand('duckexplorer.openSettings', (setting?: unknown) =>
+      vscode.commands.executeCommand(
+        'workbench.action.openSettings',
+        typeof setting === 'string' && setting.startsWith('duckexplorer.') ? setting : `@ext:${context.extension.id}`,
+      ),
+    ),
     vscode.commands.registerCommand('duckexplorer.freeResultMemory', async () => {
       if (!kernel.isRunning) {
         void vscode.window.showInformationMessage('DuckExplorer: the kernel is not running, so it holds no results.');
@@ -288,7 +340,7 @@ export function activate(context: vscode.ExtensionContext): DuckExplorerApi {
     vscode.commands.registerCommand('duckexplorer.clearHistory', () => historyView.clear()),
     vscode.commands.registerCommand('duckexplorer.searchHistory', () => historyView.search()),
   );
-  return { kernel, tree, controller, summary, catalog, runner, history, historyView, treeDrop, sqlDrop, livePreview, sqlWriter };
+  return { kernel, tree, frames, controller, summary, catalog, runner, history, historyView, treeDrop, sqlDrop, livePreview, sqlWriter };
 }
 
 let activeKernel: KernelClient | undefined;

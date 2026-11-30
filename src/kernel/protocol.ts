@@ -183,6 +183,33 @@ export interface FrameInfo {
   columns: ColumnInfo[];
 }
 
+/** What kind of value a DataFrame in a notebook's Python is. */
+export type FrameKind = 'pandas' | 'polars' | 'arrow' | 'relation';
+
+/** A DataFrame in a notebook's Python, for the DataFrames view (the `listFrames` request). */
+export interface FrameSummary {
+  name: string;
+  kind: FrameKind;
+  /** Null for a relation: counting its rows would run it. */
+  rows: number | null;
+  columnCount: number;
+  /** About how much memory it holds; null for a relation, which holds no rows. pandas' leaves out the Python objects (strings) its columns point to. */
+  bytes: number | null;
+  /** Its first columns, with the types DuckDB reads them as (a SQL cell's view of it). */
+  columns: ColumnInfo[];
+  /** A SQL cell's result, still an Arrow table: it becomes a pandas DataFrame when a Python cell runs. */
+  pending?: boolean;
+}
+
+export interface NotebookFrames {
+  /** The notebook's URI, as a string. */
+  notebook: string;
+  /** By name. */
+  frames: FrameSummary[];
+  /** How many more there are than are listed. */
+  more: number;
+}
+
 export interface SqlCatalogResult {
   /** Includes the `temp` database. */
   schema: SchemaTree;
@@ -303,8 +330,11 @@ export type RendererRequest =
   | { type: 'chartSpec'; requestId: number; resultId: string; chart?: Partial<ChartConfig>; filter?: FilterSpec }
   /** Answered by the extension: a Python cell that draws the chart (the kernel's chartCode), run in a notebook. */
   | { type: 'insertChartCell'; requestId: number; resultId: string; chart: ChartConfig; filter?: FilterSpec }
-  /** Answered by the extension: a SQL cell below the result's own, rerunning its query filtered and sorted. */
-  | { type: 'insertFilteredCell'; requestId: number; resultId: string; filter?: FilterSpec; sort?: SortSpec }
+  /**
+   * Answered by the extension: a SQL cell below the result's own, rerunning its query filtered and sorted;
+   * for a DataFrame's summary, a SQL or (`language: 'python'`) Python cell in its notebook.
+   */
+  | { type: 'insertFilteredCell'; requestId: number; resultId: string; filter?: FilterSpec; sort?: SortSpec; language?: 'sql' | 'python' }
   /**
    * Answered by the extension: asks for a format and a file, then has the kernel write the rows there,
    * filtered and sorted like the grid (the kernel method also takes `path` and `format`).
@@ -327,15 +357,19 @@ export interface RendererResults {
 // Summary panel (src/explorer/summaryPanel.ts <-> src/renderer/summary.ts). The panel's grid also
 // sends RendererRequests and receives RendererResponses.
 
-/** The table or view a summary shows. */
+/** The table, view or DataFrame a summary shows. */
 export interface SummaryRelation {
+  /** For a DataFrame: its notebook's file name. */
   database: string;
+  /** For a DataFrame: "Python". */
   schema: string;
   name: string;
-  kind: 'table' | 'view';
+  kind: 'table' | 'view' | FrameKind;
   comment: string | null;
   /** The shortest name that resolves to it, for SQL written into notebooks. */
   qualified: string;
+  /** A DataFrame's notebook (its URI): the frame is read from that notebook's Python, and cells go into that notebook. */
+  notebook?: string;
 }
 
 export type SummaryMessage =

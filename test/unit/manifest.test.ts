@@ -54,6 +54,43 @@ suite('Manifest', () => {
     assert.deepStrictEqual(unknown, []);
   });
 
+  test('settings are in titled, ordered sections, and every setting used is declared', () => {
+    const root = path.resolve(__dirname, '../../..');
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    const sections: any[] = manifest.contributes.configuration;
+    assert.ok(Array.isArray(sections) && sections.length > 1, 'settings split into sections');
+    const declared = new Map<string, any>();
+    for (const section of sections) {
+      assert.ok(section.title && typeof section.order === 'number', `section ${JSON.stringify(section.title)} has a title and order`);
+      for (const [key, setting] of Object.entries<any>(section.properties)) {
+        assert.ok(!declared.has(key), `${key} declared once`);
+        assert.strictEqual(typeof setting.order, 'number', `${key} has an order`);
+        assert.ok(setting.description || setting.markdownDescription, `${key} is described`);
+        declared.set(key, setting);
+      }
+    }
+
+    const used = new Set<string>();
+    const sourceFiles = (dir: string): string[] =>
+      fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const full = path.join(dir, entry.name);
+        return entry.isDirectory() ? sourceFiles(full) : entry.name.endsWith('.ts') ? [full] : [];
+      });
+    for (const file of sourceFiles(path.join(root, 'src'))) {
+      const text = fs.readFileSync(file, 'utf8');
+      if (!text.includes("getConfiguration('duckexplorer')")) continue;
+      for (const match of text.matchAll(/\.(?:get<[^>]*>|update)\('([A-Za-z]+)'/g)) used.add(`duckexplorer.${match[1]}`);
+    }
+    for (const when of whenClauses(manifest.contributes)) {
+      for (const match of when.matchAll(/config\.(duckexplorer\.[A-Za-z]+)/g)) used.add(match[1]);
+    }
+    for (const setting of declared.values()) {
+      for (const match of String(setting.markdownDescription ?? '').matchAll(/#(duckexplorer\.[A-Za-z]+)#/g)) used.add(match[1]);
+    }
+    assert.ok(used.size >= 8, `${used.size} settings found in use`);
+    assert.deepStrictEqual([...used].filter((key) => !declared.has(key)), []);
+  });
+
   test('the clauses are read as keys and values', () => {
     assert.deepStrictEqual(keysOf('view == duckexplorer.schema && viewItem =~ /^(table|view)/'), ['view', 'viewItem']);
     assert.deepStrictEqual(keysOf('viewItem != message && !inputFocus'), ['viewItem', 'inputFocus']);

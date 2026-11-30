@@ -377,27 +377,27 @@ export class KernelClient implements vscode.Disposable {
     if (this.disposed) {
       return;
     }
+    const tooltip = new vscode.MarkdownString(undefined, true);
+    tooltip.isTrusted = { enabledCommands: ['duckexplorer.freeResultMemory', 'duckexplorer.showLog', 'duckexplorer.openSettings'] };
+    const links = ['[$(output) Show log](command:duckexplorer.showLog)', '[$(gear) Settings](command:duckexplorer.openSettings)'];
     if (!this.proc) {
       this.statusItem.text = '$(database) DuckDB';
-      this.statusItem.tooltip = 'DuckExplorer kernel: not running (starts when needed)';
+      tooltip.appendMarkdown('**DuckExplorer kernel**: not running (starts when needed)');
     } else if (!this.info) {
       return; // start() shows the starting state
     } else {
       const busy = this.busyCount > 0;
       const memory = this.memory ? ` · ${memoryLabel(this.memory)}` : '';
       this.statusItem.text = `${busy ? '$(sync~spin)' : '$(database)'} DuckDB ${this.info.duckdb}${memory}`;
-      const tooltip = new vscode.MarkdownString(undefined, true);
-      tooltip.isTrusted = { enabledCommands: ['duckexplorer.freeResultMemory', 'duckexplorer.showLog'] };
       tooltip.appendMarkdown(`**DuckExplorer kernel**: ${busy ? 'running a cell' : 'idle'}  \n`);
       tooltip.appendText(`Python ${this.info.python} (${this.info.executable})`);
       if (this.memory) {
         tooltip.appendMarkdown(`\n\n${memoryLines(this.memory).join('  \n')}`);
-        tooltip.appendMarkdown(
-          '\n\n[$(trash) Free result memory](command:duckexplorer.freeResultMemory) · [$(output) Show log](command:duckexplorer.showLog)',
-        );
+        links.unshift('[$(trash) Free result memory](command:duckexplorer.freeResultMemory)');
       }
-      this.statusItem.tooltip = tooltip;
     }
+    tooltip.appendMarkdown(`\n\n${links.join(' · ')}`);
+    this.statusItem.tooltip = tooltip;
     this.statusItem.show();
   }
 }

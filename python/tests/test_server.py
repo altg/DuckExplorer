@@ -67,6 +67,22 @@ def test_protocol_round_trip(tmp_path, sample_db):
         assert unwritable["code"] == "invalid" and "traceback" not in unwritable
         assert request(65, "exportResult", {**export, "resultId": "r999"})["error"]["code"] == "expired"
 
+        # The DataFrames view: the notebook's frames (the SQL result above is `df`), one shown as a result,
+        # and a name that is no frame, which is the user's to fix (no traceback).
+        [notebook] = request(66, "listFrames")["result"]["notebooks"]
+        assert notebook["notebook"] == "nb" and [f["name"] for f in notebook["frames"]] == ["df"]
+        assert request(67, "frameResult", {"notebook": "nb", "name": "df"})["result"]["rows"] == [["1000"]]
+        frame_id = request(671, "frameResult", {"notebook": "nb", "name": "df"})["result"]["id"]
+        filtered = {"notebook": "nb", "name": "df", "resultId": frame_id, "filter": {"conditions": [], "where": "n > 5"}}
+        python = request(672, "frameCell", {**filtered, "language": "python"})["result"]
+        assert python["language"] == "python" and "con.sql(" in python["code"]
+        sql = request(673, "frameCell", filtered)["result"]
+        assert sql == {"language": "sql", "code": "-- name: df_filtered\nSELECT * FROM df\nWHERE n > 5"}
+        gone = request(68, "frameResult", {"notebook": "nb", "name": "os"})["error"]
+        assert gone["code"] == "invalid" and "traceback" not in gone
+        assert request(69, "dropFrame", {"notebook": "nb", "name": "df"})["result"] == {}
+        assert request(70, "listFrames", {"notebook": "nb"})["result"]["notebooks"][0]["frames"] == []
+
         unknown = request(7, "nope")
         assert unknown["error"]["code"] == "unknown-method"
 

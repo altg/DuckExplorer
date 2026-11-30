@@ -6,6 +6,30 @@ All notable changes to DuckExplorer are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **DataFrames view**, below Databases: the DataFrames in each open notebook's Python (`df`, `-- name:`
+  results, and the pandas and polars DataFrames, Arrow tables and DuckDB relations Python cells make),
+  the active notebook first, with rows × columns, about how much memory each holds, and their
+  columns. Listed again after each cell, even while one runs. A click opens the frame in the summary
+  panel (rows, Column Explorer, Chart, filters, Export); **Query in New Cell…** adds a SQL cell
+  (`SELECT * FROM <name>`) or a Python cell (`<name>`) to its notebook, whichever you pick (the last
+  pick comes first); **Delete** removes it from the notebook's Python to give its memory back.
+- **New Python cell** beside **New SQL cell** in a DataFrame's summary: the filtered, sorted rows
+  as `<name>_filtered`, in pandas code for a pandas DataFrame (`sales[sales["region"] == "n"]`), else
+  with DuckDB from Python (`con.sql(…).df()`, `.pl()`, `.to_arrow_table()`, or a relation's
+  `.filter()`), with a comment when pandas has no exact counterpart, such as the WHERE box's SQL. A
+  frame's pandas index, which the grid shows as columns, is reset when the filter uses it; a SQL cell
+  can't use it and says so.
+- **DuckExplorer: Open Settings**, a gear on the Databases view, and **Settings** in the kernel's
+  status bar tooltip: VS Code's Settings editor on DuckExplorer's settings.
+
+### Changed
+
+- The settings are in groups (Kernel, Results and Memory, SQL Files, Write SQL, Query History) in
+  the Settings editor, with links between related settings. Settings Sync no longer copies
+  `duckexplorer.pythonPath`, an interpreter path, to other machines.
+
 ## [0.4.0] - 2026-11-15
 
 Result memory: a memory limit for query results, the kernel's memory in the status bar, and a DuckDB

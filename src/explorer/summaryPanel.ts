@@ -11,13 +11,14 @@ import {
   InsertFilteredCell,
   isGridRequest,
 } from '../notebook/gridRequests';
-import { runInNotebook } from '../notebook/insert';
+import { CellTarget, runInNotebook } from '../notebook/insert';
+import { DUCKDB_SQL } from '../sql/language';
 
 /**
- * The summary shown when a table or view is clicked in the Databases view: one editor panel beside
- * the notebook, reused for each relation, with the results grid opened on its Column Explorer. The
- * kernel loads the relation (or a sample of a large one) as a stored result, so sorting, filtering,
- * "New cell" and Export work as they do under a notebook cell.
+ * The summary shown when a table or view is clicked in the Databases view, or a DataFrame in the
+ * DataFrames view: one editor panel beside the notebook, reused for each, with the results grid opened
+ * on its Column Explorer. The kernel loads the relation (or a sample of a large one) or the frame as a
+ * stored result, so sorting, filtering, "New cell" and Export work as they do under a notebook cell.
  */
 export class TableSummaryPanel implements vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined;
@@ -81,8 +82,10 @@ export class TableSummaryPanel implements vscode.Disposable {
     const load = ++this.loads;
     this.post({ type: 'loading', relation });
     try {
-      const { database, schema, name } = relation;
-      const table = await this.kernel.request<TableResult>('summarize', { database, schema, name });
+      const { database, schema, name, notebook } = relation;
+      const table = notebook
+        ? await this.kernel.request<TableResult>('frameResult', { notebook, name })
+        : await this.kernel.request<TableResult>('summarize', { database, schema, name });
       if (load === this.loads) this.post({ type: 'summary', relation, table });
     } catch (err) {
       if (load === this.loads) this.post({ type: 'error', relation, message: (err as Error).message });
@@ -111,7 +114,8 @@ export class TableSummaryPanel implements vscode.Disposable {
         if (this.latest) void this.panel?.webview.postMessage(this.latest);
         break;
       case 'preview':
-        if (relation) await runInNotebook(`SELECT * FROM ${relation.qualified} LIMIT 100;`);
+        // Not offered for a DataFrame: the cell would bind its 100 rows to `df`, which may be the frame itself.
+        if (relation && !relation.notebook) await runInNotebook(`SELECT * FROM ${relation.qualified} LIMIT 100;`);
         break;
       case 'refresh':
         if (relation) await this.load();
@@ -119,22 +123,44 @@ export class TableSummaryPanel implements vscode.Disposable {
     }
   }
 
-  /** "New cell" in the panel's filter bar: the whole relation, filtered and sorted, in a notebook. */
-  private async insertFilteredCell({ resultId, filter, sort }: InsertFilteredCell): Promise<{}> {
+  /**
+   * "New cell" in the panel's filter bar: the whole relation, filtered and sorted, in a notebook. For a
+   * DataFrame, "New SQL cell" or "New Python cell", in its notebook.
+   */
+  private async insertFilteredCell({ resultId, filter, sort, language }: InsertFilteredCell): Promise<{}> {
+    const frame = this.relation?.notebook ? this.relation : undefined;
+    if (frame) {
+      const cell = await this.kernel.request<{ code: string; language: 'sql' | 'python' }>('frameCell', {
+        notebook: frame.notebook,
+        name: frame.name,
+        resultId,
+        language: language ?? 'sql',
+        filter,
+        sort,
+      });
+      await runInNotebook(cell.code, cell.language === 'python' ? 'python' : DUCKDB_SQL, this.cellTarget());
+      return {};
+    }
     const { code } = await this.kernel.request<{ code: string }>('filteredQuery', {
       resultId,
       code: this.queryOf(resultId),
       filter,
       sort,
     });
-    await runInNotebook(code);
+    await runInNotebook(code, undefined, this.cellTarget());
     return {};
   }
 
   /** "New cell" in the panel's Chart view: a Python cell drawing the chart from the whole relation, in a notebook. */
   private async insertChartCell(request: InsertChartCell): Promise<{}> {
-    await runInNotebook(await chartCell(this.kernel, request, this.queryOf(request.resultId)), 'python');
+    await runInNotebook(await chartCell(this.kernel, request, this.queryOf(request.resultId)), 'python', this.cellTarget());
     return {};
+  }
+
+  /** A DataFrame's cells go into its own notebook: the only one whose Python has it. */
+  private cellTarget(): CellTarget {
+    const notebook = this.relation?.notebook;
+    return notebook ? { notebook: vscode.Uri.parse(notebook) } : {};
   }
 
   /** The relation the panel shows, as a query; a sample's filters then apply to all of its rows. */

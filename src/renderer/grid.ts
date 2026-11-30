@@ -43,6 +43,8 @@ export interface GridOptions {
   queryCell?: boolean;
   /** "New cell" under another name, where the query goes somewhere else than a notebook cell. */
   queryLink?: QueryLink;
+  /** Also offer this link beside "New cell", for the view as a Python cell (a DataFrame's summary). */
+  pythonLink?: QueryLink;
   /** The Chart view's "New cell" under another name. */
   chartLink?: ChartLink;
   /** Offer Export in the footer (default true; a live preview's first rows aren't worth saving). */
@@ -131,7 +133,8 @@ export class ResultGrid {
           toggled: () => this.renderFooter(),
           editAsSql: () => void this.editAsSql(),
           newCell: queryCell ? () => void this.newCell() : undefined,
-        }, options.queryLink);
+          newPythonCell: queryCell && options.pythonLink ? () => void this.newCell('python') : undefined,
+        }, options.queryLink, options.pythonLink);
         root.prepend(this.filterBar.element);
       }
       this.explorer = new ColumnExplorer(
@@ -543,9 +546,9 @@ export class ResultGrid {
     }
   }
 
-  /** Asks the extension for a SQL cell below this result's cell that reruns its query, filtered and sorted. */
-  private async newCell(): Promise<void> {
-    const response = await this.client.insertFilteredCell(this.result.id, this.filter, this.sort);
+  /** Asks the extension for a SQL cell below this result's cell that reruns its query, filtered and sorted (or the view as Python). */
+  private async newCell(language?: 'python'): Promise<void> {
+    const response = await this.client.insertFilteredCell(this.result.id, this.filter, this.sort, language);
     if (this.signal.aborted || response.result) return;
     if (response.error === 'expired') this.markExpired();
     else this.filterBar?.setMessage(`Could not add the query: ${response.error}`);

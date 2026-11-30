@@ -39,8 +39,13 @@ export class HostClient {
     return this.request({ type: 'filterSql', requestId: 0, resultId, filter });
   }
 
-  insertFilteredCell(resultId: string, filter?: FilterSpec, sort?: SortSpec): Promise<Reply<RendererResults['insertFilteredCell']>> {
-    return this.request({ type: 'insertFilteredCell', requestId: 0, resultId, filter, sort });
+  insertFilteredCell(
+    resultId: string,
+    filter?: FilterSpec,
+    sort?: SortSpec,
+    language?: 'sql' | 'python',
+  ): Promise<Reply<RendererResults['insertFilteredCell']>> {
+    return this.request({ type: 'insertFilteredCell', requestId: 0, resultId, filter, sort, language });
   }
 
   exportResult(resultId: string, filter?: FilterSpec, sort?: SortSpec): Promise<Reply<RendererResults['exportResult']>> {
